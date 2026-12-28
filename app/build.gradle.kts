@@ -5,7 +5,9 @@ plugins {
 
 android {
     namespace = "com.example.battery_alarm"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         applicationId = "com.example.battery_alarm"
@@ -17,8 +19,27 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    val signingValues = listOf(
+        "BATTERY_ALARM_KEYSTORE_PATH",
+        "BATTERY_ALARM_KEYSTORE_PASSWORD",
+        "BATTERY_ALARM_KEY_ALIAS",
+        "BATTERY_ALARM_KEY_PASSWORD"
+    ).map { providers.environmentVariable(it).orNull }
+    require(signingValues.all { it.isNullOrBlank() } || signingValues.none { it.isNullOrBlank() }) {
+        "All release signing environment variables must be set together."
+    }
+    val releaseSigning = if (signingValues.all { !it.isNullOrBlank() }) {
+        signingConfigs.create("release") {
+            storeFile = file(signingValues[0]!!)
+            storePassword = signingValues[1]
+            keyAlias = signingValues[2]
+            keyPassword = signingValues[3]
+        }
+    } else null
+
     buildTypes {
         release {
+            signingConfig = releaseSigning
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -38,6 +59,9 @@ android {
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
+            all {
+                it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+            }
         }
     }
 }

@@ -5,85 +5,21 @@ import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 
-/**
- * Unit tests for [SettingsRepository].
- *
- * ## What Are We Testing?
- * SettingsRepository is the single source of truth for all user-configurable settings.
- * It wraps a [SettingsStorage] backend and adds:
- *   - Default values (so the app works out-of-the-box)
- *   - Value clamping (so invalid values can't be stored)
- *   - Convenience millisecond conversions (used by the service)
- *   - A "reset to defaults" function
- *
- * We need to verify all of these behaviors work correctly.
- *
- * ## No Robolectric Needed! (Thanks to Dependency Inversion)
- * Previously, these tests required Robolectric because SettingsRepository directly
- * depended on Android's `Context` and `SharedPreferences`. After the refactoring,
- * SettingsRepository depends on [SettingsStorage] — a pure Kotlin interface.
- *
- * We provide [FakeSettingsStorage] — a simple HashMap-based implementation — so
- * these tests run as **plain JUnit tests** on the JVM. This means:
- *   - **Faster**: No Robolectric startup overhead (milliseconds vs seconds).
- *   - **Simpler**: No `@RunWith(RobolectricTestRunner::class)` or `@Config` needed.
- *   - **More reliable**: No dependency on Robolectric's Android fakes.
- *
- * ## Test Naming Convention
- * Each test name follows the pattern:
- *   `propertyName_scenario_expectedBehavior`
- * For example: `lowThreshold_defaultValue_returns20`
- * This makes it easy to understand what each test checks at a glance.
- */
 class SettingsRepositoryTest {
 
-    // ── Test fixtures ────────────────────────────────────────────
-    // These are set up fresh before EVERY test so tests don't affect each other.
-
-    /**
-     * The fake storage backend — a simple HashMap that stores values in memory.
-     * This replaces the Robolectric-managed SharedPreferences from before.
-     */
     private lateinit var fakeStorage: FakeSettingsStorage
 
-    /** The repository instance we're testing. Created fresh for each test. */
     private lateinit var repository: SettingsRepository
 
-    /**
-     * Runs before EVERY test method.
-     *
-     * @Before is a JUnit annotation that marks a setup method. JUnit calls this
-     * before each @Test method, ensuring every test starts with a clean state.
-     *
-     * We create a fresh FakeSettingsStorage (empty HashMap) and a new
-     * SettingsRepository that uses it.
-     */
     @Before
     fun setUp() {
-        // Create a fresh fake storage — starts with an empty HashMap,
-        // so all reads will return defaults (just like cleared SharedPreferences).
         fakeStorage = FakeSettingsStorage()
-
-        // Create a fresh repository instance that reads from the clean fake storage
         repository = SettingsRepository(fakeStorage)
     }
 
-    // ═════════════════════════════════════════════════════════════
-    //  1. DEFAULT VALUES
-    // ═════════════════════════════════════════════════════════════
-    //
-    // These tests verify that when no value has been stored yet,
-    // the repository returns the correct default for each setting.
-    // This is important because new users who haven't opened Settings
-    // should get sensible defaults.
-    // ═════════════════════════════════════════════════════════════
-
     @Test
     fun `lowThreshold - default value - returns 20`() {
-        // When: we read the low threshold without ever setting it
         val result = repository.lowThreshold
-
-        // Then: we should get the default value (20%)
         assertEquals(
             "Default low threshold should be 20%",
             SettingsRepository.DEFAULT_LOW_THRESHOLD,  // expected: 20
@@ -151,7 +87,6 @@ class SettingsRepositoryTest {
 
     @Test
     fun `isServiceEnabled - default value - returns false`() {
-        // The service should NOT be enabled by default — user must explicitly turn it on
         val result = repository.isServiceEnabled
         assertFalse(
             "Service should be disabled by default",
@@ -161,8 +96,6 @@ class SettingsRepositoryTest {
 
     @Test
     fun `alarmSoundUri - default value - returns null`() {
-        // When no alarm sound has been chosen, the default is null,
-        // which means "use the system default alarm sound".
         val result = repository.alarmSoundUri
         assertNull(
             "Default alarm sound URI should be null (system default)",
@@ -170,21 +103,9 @@ class SettingsRepositoryTest {
         )
     }
 
-    // ═════════════════════════════════════════════════════════════
-    //  2. READ-WRITE ROUND-TRIP (normal values)
-    // ═════════════════════════════════════════════════════════════
-    //
-    // These tests verify that when we write a valid value, we can
-    // read it back correctly. This is the most basic "does it work?"
-    // check for each setting.
-    // ═════════════════════════════════════════════════════════════
-
     @Test
     fun `lowThreshold - set valid value - reads back correctly`() {
-        // When: we set the low threshold to 30%
         repository.lowThreshold = 30
-
-        // Then: reading it back should return 30
         assertEquals(30, repository.lowThreshold)
     }
 
@@ -232,7 +153,6 @@ class SettingsRepositoryTest {
 
     @Test
     fun `alarmSoundUri - set valid URI - reads back correctly`() {
-        // Simulate a user picking a system alarm sound
         val testUri = "content://media/internal/audio/media/42"
         repository.alarmSoundUri = testUri
         assertEquals(testUri, repository.alarmSoundUri)
@@ -240,7 +160,6 @@ class SettingsRepositoryTest {
 
     @Test
     fun `alarmSoundUri - set to null - reads back null`() {
-        // First set a value, then clear it back to null (system default)
         repository.alarmSoundUri = "content://media/internal/audio/media/42"
         repository.alarmSoundUri = null
         assertNull(
@@ -249,30 +168,10 @@ class SettingsRepositoryTest {
         )
     }
 
-    // ═════════════════════════════════════════════════════════════
-    //  3. PERSISTENCE (values survive new repository instances)
-    // ═════════════════════════════════════════════════════════════
-    //
-    // These tests verify that values written by one SettingsRepository
-    // instance can be read by a NEW instance — simulating what happens
-    // when the app is closed and reopened.
-    //
-    // With FakeSettingsStorage, "persistence" means both repository
-    // instances share the same FakeSettingsStorage (same HashMap).
-    // This mirrors real behavior where both would share the same
-    // SharedPreferences file.
-    // ═════════════════════════════════════════════════════════════
-
     @Test
     fun `lowThreshold - persists across repository instances`() {
-        // Given: we set a value using the first repository instance
         repository.lowThreshold = 45
-
-        // When: we create a brand new repository instance pointing to the same storage
-        // (simulating app restart — both instances read from the same backing store)
         val newRepository = SettingsRepository(fakeStorage)
-
-        // Then: the new instance should read the same value from storage
         assertEquals(
             "Value should persist across repository instances",
             45,
@@ -282,15 +181,10 @@ class SettingsRepositoryTest {
 
     @Test
     fun `boolean settings - persist across repository instances`() {
-        // Given: we change boolean settings
         repository.isSoundEnabled = false
         repository.isVibrationEnabled = false
         repository.isServiceEnabled = true
-
-        // When: we create a new repository (simulating app restart)
         val newRepository = SettingsRepository(fakeStorage)
-
-        // Then: all values should be preserved
         assertFalse("Sound setting should persist", newRepository.isSoundEnabled)
         assertFalse("Vibration setting should persist", newRepository.isVibrationEnabled)
         assertTrue("Service enabled setting should persist", newRepository.isServiceEnabled)
@@ -298,14 +192,9 @@ class SettingsRepositoryTest {
 
     @Test
     fun `alarmSoundUri - persists across repository instances`() {
-        // Given: we set a custom alarm sound
         val testUri = "content://media/internal/audio/media/99"
         repository.alarmSoundUri = testUri
-
-        // When: we create a new repository (simulating app restart)
         val newRepository = SettingsRepository(fakeStorage)
-
-        // Then: the alarm sound URI should persist
         assertEquals(
             "Alarm sound URI should persist across instances",
             testUri,
@@ -313,25 +202,9 @@ class SettingsRepositoryTest {
         )
     }
 
-    // ═════════════════════════════════════════════════════════════
-    //  4. VALUE CLAMPING (out-of-range values are constrained)
-    // ═════════════════════════════════════════════════════════════
-    //
-    // The repository uses `.coerceIn()` to clamp values to valid ranges.
-    // This prevents bugs where an invalid value (e.g., -5% battery
-    // threshold) could cause unexpected behavior in the service.
-    //
-    // We test both directions: values too low AND values too high.
-    // ═════════════════════════════════════════════════════════════
-
-    // ── Low Threshold clamping ───────────────────────────────────
-
     @Test
     fun `lowThreshold - value below minimum - clamped to MIN_THRESHOLD`() {
-        // When: we try to set a value below the minimum (5%)
         repository.lowThreshold = 1  // below MIN_THRESHOLD (5)
-
-        // Then: the value should be clamped to the minimum
         assertEquals(
             "Values below minimum should be clamped to MIN_THRESHOLD (5)",
             SettingsRepository.MIN_THRESHOLD,  // expected: 5
@@ -341,10 +214,7 @@ class SettingsRepositoryTest {
 
     @Test
     fun `lowThreshold - value above maximum - clamped to MAX_THRESHOLD`() {
-        // When: we try to set a value above the maximum (95%)
         repository.lowThreshold = 100  // above MAX_THRESHOLD (95)
-
-        // Then: the value should be clamped to the maximum
         assertEquals(
             "Values above maximum should be clamped to MAX_THRESHOLD (95)",
             SettingsRepository.MAX_THRESHOLD,  // expected: 95
@@ -354,7 +224,6 @@ class SettingsRepositoryTest {
 
     @Test
     fun `lowThreshold - negative value - clamped to MIN_THRESHOLD`() {
-        // Edge case: what about negative numbers?
         repository.lowThreshold = -10
 
         assertEquals(
@@ -363,8 +232,6 @@ class SettingsRepositoryTest {
             repository.lowThreshold
         )
     }
-
-    // ── High Threshold clamping ──────────────────────────────────
 
     @Test
     fun `highThreshold - value below minimum - clamped to MIN_THRESHOLD`() {
@@ -377,8 +244,6 @@ class SettingsRepositoryTest {
         repository.highThreshold = 200
         assertEquals(SettingsRepository.MAX_THRESHOLD, repository.highThreshold)
     }
-
-    // ── Alert Interval clamping ──────────────────────────────────
 
     @Test
     fun `alertIntervalMinutes - value below minimum - clamped to MIN`() {
@@ -400,8 +265,6 @@ class SettingsRepositoryTest {
         )
     }
 
-    // ── Full Charge Interval clamping ────────────────────────────
-
     @Test
     fun `fullChargeAlertIntervalMinutes - value below minimum - clamped to MIN`() {
         repository.fullChargeAlertIntervalMinutes = 2  // below MIN (5)
@@ -420,8 +283,6 @@ class SettingsRepositoryTest {
         )
     }
 
-    // ── Alert Duration clamping ──────────────────────────────────
-
     @Test
     fun `alertDurationSeconds - value below minimum - clamped to MIN`() {
         repository.alertDurationSeconds = 1  // below MIN (5)
@@ -439,10 +300,6 @@ class SettingsRepositoryTest {
             repository.alertDurationSeconds
         )
     }
-
-    // ── Boundary values (exactly at min/max) ─────────────────────
-    // These verify that the clamping doesn't accidentally exclude
-    // the boundary values themselves.
 
     @Test
     fun `lowThreshold - exact minimum value - accepted without clamping`() {
@@ -468,24 +325,10 @@ class SettingsRepositoryTest {
         assertEquals(SettingsRepository.MAX_ALERT_INTERVAL_MINUTES, repository.alertIntervalMinutes)
     }
 
-    // ═════════════════════════════════════════════════════════════
-    //  5. MILLISECOND CONVENIENCE CONVERSIONS
-    // ═════════════════════════════════════════════════════════════
-    //
-    // The service works in milliseconds internally, but users think
-    // in minutes and seconds. The repository provides convenience
-    // properties that do the conversion. We verify the math is correct.
-    // ═════════════════════════════════════════════════════════════
-
     @Test
     fun `alertIntervalMs - converts minutes to milliseconds correctly`() {
-        // Given: alert interval is set to 10 minutes
         repository.alertIntervalMinutes = 10
-
-        // When: we read the millisecond value
         val result = repository.alertIntervalMs
-
-        // Then: 10 minutes = 10 * 60 * 1000 = 600,000 ms
         assertEquals(
             "10 minutes should equal 600,000 milliseconds",
             600_000L,  // expected
@@ -495,7 +338,6 @@ class SettingsRepositoryTest {
 
     @Test
     fun `alertIntervalMs - default value - equals 10 minutes in ms`() {
-        // The default is 10 minutes = 600,000 ms
         assertEquals(
             10 * 60 * 1000L,
             repository.alertIntervalMs
@@ -505,43 +347,29 @@ class SettingsRepositoryTest {
     @Test
     fun `fullChargeAlertIntervalMs - converts minutes to milliseconds correctly`() {
         repository.fullChargeAlertIntervalMinutes = 30
-        // 30 minutes = 30 * 60 * 1000 = 1,800,000 ms
         assertEquals(1_800_000L, repository.fullChargeAlertIntervalMs)
     }
 
     @Test
     fun `fullChargeAlertIntervalMs - custom value - converts correctly`() {
         repository.fullChargeAlertIntervalMinutes = 120  // maximum: 2 hours
-        // 120 minutes = 120 * 60 * 1000 = 7,200,000 ms
         assertEquals(7_200_000L, repository.fullChargeAlertIntervalMs)
     }
 
     @Test
     fun `alertDurationMs - converts seconds to milliseconds correctly`() {
         repository.alertDurationSeconds = 15
-        // 15 seconds = 15 * 1000 = 15,000 ms
         assertEquals(15_000L, repository.alertDurationMs)
     }
 
     @Test
     fun `alertDurationMs - maximum value - converts correctly`() {
         repository.alertDurationSeconds = 60  // maximum
-        // 60 seconds = 60,000 ms
         assertEquals(60_000L, repository.alertDurationMs)
     }
 
-    // ═════════════════════════════════════════════════════════════
-    //  6. RESET TO DEFAULTS
-    // ═════════════════════════════════════════════════════════════
-    //
-    // The resetToDefaults() method should restore all configurable
-    // settings to their original values, but NOT touch the
-    // service_enabled flag (which is a runtime state, not a "setting").
-    // ═════════════════════════════════════════════════════════════
-
     @Test
     fun `resetToDefaults - all settings return to default values`() {
-        // Given: we change every setting to a non-default value
         repository.lowThreshold = 50
         repository.highThreshold = 60
         repository.alertIntervalMinutes = 30
@@ -550,11 +378,7 @@ class SettingsRepositoryTest {
         repository.isSoundEnabled = false
         repository.isVibrationEnabled = false
         repository.alarmSoundUri = "content://media/internal/audio/media/42"
-
-        // When: we reset to defaults
         repository.resetToDefaults()
-
-        // Then: all settings should return to their default values
         assertEquals(
             "Low threshold should reset to default",
             SettingsRepository.DEFAULT_LOW_THRESHOLD,
@@ -596,17 +420,9 @@ class SettingsRepositoryTest {
 
     @Test
     fun `resetToDefaults - does NOT reset service enabled state`() {
-        // Given: the service is enabled
         repository.isServiceEnabled = true
-
-        // And: we change some settings
         repository.lowThreshold = 50
-
-        // When: we reset to defaults
         repository.resetToDefaults()
-
-        // Then: the service should STILL be enabled (not reset)
-        // This is by design — service_enabled is a runtime state, not a user preference
         assertTrue(
             "resetToDefaults should NOT change the service_enabled flag",
             repository.isServiceEnabled
@@ -615,30 +431,15 @@ class SettingsRepositoryTest {
 
     @Test
     fun `resetToDefaults - reset is persisted to storage`() {
-        // Given: we change settings and then reset
         repository.lowThreshold = 50
         repository.resetToDefaults()
-
-        // When: we create a new repository instance pointing to the same storage
-        // (simulating app restart)
         val newRepository = SettingsRepository(fakeStorage)
-
-        // Then: the new instance should see the default values (not 50)
         assertEquals(
             "Reset values should persist across instances",
             SettingsRepository.DEFAULT_LOW_THRESHOLD,
             newRepository.lowThreshold
         )
     }
-
-    // ═════════════════════════════════════════════════════════════
-    //  7. COMPANION OBJECT CONSTANTS SANITY CHECKS
-    // ═════════════════════════════════════════════════════════════
-    //
-    // These tests verify that the constant values are sensible and
-    // that ranges are valid (min < max). This catches copy-paste
-    // errors or accidental constant changes.
-    // ═════════════════════════════════════════════════════════════
 
     @Test
     fun `threshold range is valid - min is less than max`() {
@@ -674,7 +475,6 @@ class SettingsRepositoryTest {
 
     @Test
     fun `default values are within their valid ranges`() {
-        // Each default must fall within its [min..max] range
         assertTrue(
             "Default low threshold should be within range",
             SettingsRepository.DEFAULT_LOW_THRESHOLD in
@@ -702,24 +502,11 @@ class SettingsRepositoryTest {
         )
     }
 
-    // ═════════════════════════════════════════════════════════════
-    //  8. OVERWRITE BEHAVIOR
-    // ═════════════════════════════════════════════════════════════
-    //
-    // Verify that writing a new value overwrites the old one
-    // (not appending or ignoring).
-    // ═════════════════════════════════════════════════════════════
-
     @Test
     fun `lowThreshold - overwriting value - new value replaces old`() {
-        // Given: we set an initial value
         repository.lowThreshold = 30
         assertEquals(30, repository.lowThreshold)
-
-        // When: we set a different value
         repository.lowThreshold = 50
-
-        // Then: the new value should replace the old one
         assertEquals(
             "New value should replace the old value",
             50,
@@ -729,7 +516,6 @@ class SettingsRepositoryTest {
 
     @Test
     fun `boolean toggle - toggling back and forth - final value sticks`() {
-        // Toggle sound on → off → on → off
         repository.isSoundEnabled = true
         assertTrue(repository.isSoundEnabled)
 

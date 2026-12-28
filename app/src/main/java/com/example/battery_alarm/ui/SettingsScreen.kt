@@ -57,89 +57,27 @@ import com.example.battery_alarm.service.BatteryMonitorService
 import com.example.battery_alarm.ui.theme.BatteryAlarmTheme
 import kotlin.math.roundToInt
 
-// ═══════════════════════════════════════════════════════════════════
-//  Slider Step-Size Constants
-// ═══════════════════════════════════════════════════════════════════
-// These define how much the slider value jumps with each "notch".
-// Using coarser steps (5 instead of 1) makes the sliders easier to
-// use on a touch screen — the user doesn't have to fight for
-// precision on a tiny track.
-
-/** Battery threshold sliders move in 5% increments (5, 10, 15 … 95). */
 private const val THRESHOLD_STEP = 5
 
-/** Alert-interval sliders (min alert interval & full-charge reminder)
- *  move in 5-minute increments (5, 10, 15 … 60 / 120). */
 private const val INTERVAL_STEP_MINUTES = 5
 
-/** Alert-duration slider moves in 5-second increments (5, 10, 15 … 60). */
 private const val DURATION_STEP_SECONDS = 5
 
-/**
- * Rounds [value] to the nearest multiple of [step].
- *
- * Even though the Compose Slider already snaps visually when the `steps`
- * parameter is set, the raw Float passed to `onValueChange` can sometimes
- * land between stops due to floating-point arithmetic. This helper
- * guarantees the persisted value is always a clean multiple of the step.
- *
- * Example: snapToStep(22.4f, 5) → 20.0f
- *          snapToStep(23.0f, 5) → 25.0f
- */
 private fun snapToStep(value: Float, step: Int): Float {
     return (Math.round(value / step) * step).toFloat()
 }
 
-/**
- * SettingsScreen is the composable that renders the full settings page.
- *
- * ## Architecture Overview
- * This screen reads initial values from [SettingsRepository] and keeps local
- * mutable state for each setting while the user interacts with sliders and toggles.
- * Every change is **immediately persisted** back to SharedPreferences through the
- * repository, so even if the user kills the app, their changes are saved.
- *
- * ## Why Sliders Instead of Text Fields?
- * - Sliders enforce valid ranges visually — the user can't type "999" for a percentage.
- * - They feel more natural for bounded numeric settings on mobile.
- * - We show the current numeric value next to each slider so the user has precision.
- *
- * ## Navigation
- * This screen uses a simple callback (`onNavigateBack`) for navigation rather than
- * a full navigation library. This is fine for a two-screen app and avoids adding
- * extra dependencies. If the app grows to many screens, switching to Jetpack
- * Navigation Compose would be recommended.
- *
- * @param onNavigateBack Callback invoked when the user taps the back arrow.
- *                       The parent composable / activity handles actual navigation.
- * @param modifier       Optional Modifier applied to the root Scaffold.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // ── Obtain the SettingsRepository ──────────────────────────
-    // We create the repository here using LocalContext and SharedPreferencesStorage.
-    // The repository depends on the SettingsStorage interface (not Android directly),
-    // and we provide the real Android implementation here.
-    // In a larger app you'd use dependency injection (Hilt/Koin), but for a
-    // small app this manual constructor injection is sufficient.
     val context = LocalContext.current
     val repository = remember { SettingsRepository(SharedPreferencesStorage(context)) }
     val reloadMonitoringSettings = { BatteryMonitorService.reload(context) }
-
-    // ── Local mutable state for each setting ──────────────────
-    // We read the initial value from the repository once (via `remember`),
-    // then hold it in Compose state so the UI recomposes instantly on change.
-    // Each setter also writes back to the repository for persistence.
-
-    // Battery thresholds (stored as Int percentages)
     var lowThreshold by remember { mutableFloatStateOf(repository.lowThreshold.toFloat()) }
     var highThreshold by remember { mutableFloatStateOf(repository.highThreshold.toFloat()) }
-
-    // Timing settings
     var alertIntervalMinutes by remember {
         mutableFloatStateOf(repository.alertIntervalMinutes.toFloat())
     }
@@ -149,19 +87,11 @@ fun SettingsScreen(
     var alertDurationSeconds by remember {
         mutableFloatStateOf(repository.alertDurationSeconds.toFloat())
     }
-
-    // Boolean toggles
     var isSoundEnabled by remember { mutableStateOf(repository.isSoundEnabled) }
     var isVibrationEnabled by remember { mutableStateOf(repository.isVibrationEnabled) }
-
-    // Alarm sound URI — null means "use system default"
     var alarmSoundUri by remember { mutableStateOf(repository.alarmSoundUri) }
     val defaultAlarmSoundName = stringResource(R.string.settings_alarm_sound_default)
     val alarmSoundPickerTitle = stringResource(R.string.settings_alarm_sound_title)
-
-    // ── Resolve the alarm sound name for display ──────────────
-    // We show the human-readable ringtone title (e.g., "Alarm Clock")
-    // instead of the raw content:// URI. If null, show "System default".
     val alarmSoundName = remember(alarmSoundUri, defaultAlarmSoundName) {
         val selectedAlarmSoundUri = alarmSoundUri
         if (selectedAlarmSoundUri != null) {
@@ -175,17 +105,9 @@ fun SettingsScreen(
             defaultAlarmSoundName
         }
     }
-
-    // ── Ringtone picker launcher ──────────────────────────────
-    // Uses Android's built-in ringtone picker Activity. The user sees a list
-    // of all system alarm/ringtone/notification sounds and can select one.
-    // The result is a content:// URI that we store in the repository.
     val ringtonePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        // The ringtone picker returns the selected URI in the intent extras.
-        // EXTRA_RINGTONE_PICKED_URI contains the chosen ringtone's URI.
-        // If the user selected "Silent", the URI will be null.
         val uri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             result.data?.getParcelableExtra(
                 RingtoneManager.EXTRA_RINGTONE_PICKED_URI,
@@ -200,13 +122,7 @@ fun SettingsScreen(
         repository.alarmSoundUri = uriString
         reloadMonitoringSettings()
     }
-
-    // Controls the "Reset to Defaults?" confirmation dialog
     var showResetDialog by remember { mutableStateOf(false) }
-
-    // ── Scaffold with TopAppBar ───────────────────────────────
-    // Scaffold provides the standard Material 3 layout structure.
-    // TopAppBar gives us a title and a back-navigation button.
     Scaffold(
         modifier = modifier,
         topBar = {
@@ -215,7 +131,6 @@ fun SettingsScreen(
                     Text(text = stringResource(R.string.settings_title))
                 },
                 navigationIcon = {
-                    // Back arrow button — calls the parent's navigation callback
                     IconButton(onClick = onNavigateBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -223,16 +138,12 @@ fun SettingsScreen(
                         )
                     }
                 },
-                // Use the surface color scheme for a clean, non-intrusive top bar
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface
                 )
             )
         }
     ) { innerPadding ->
-        // ── Scrollable content area ───────────────────────────
-        // verticalScroll allows the settings list to scroll if it's taller
-        // than the screen (especially important on small devices or landscape).
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -240,15 +151,7 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
         ) {
-            // ═══════════════════════════════════════════════════
-            //  SECTION 1: Battery Thresholds
-            // ═══════════════════════════════════════════════════
             SectionHeader(text = stringResource(R.string.settings_section_thresholds))
-
-            // ── Low Battery Threshold slider ──
-            // Step size = 5%: the range is 5..95 = 90 units wide, so we need
-            // (90 / 5) - 1 = 17 intermediate stops (Compose counts only the
-            // positions BETWEEN the two endpoints).
             SettingsSliderItem(
                 title = stringResource(R.string.settings_low_threshold_title),
                 summary = stringResource(R.string.settings_low_threshold_summary, lowThreshold.roundToInt()),
@@ -258,18 +161,12 @@ fun SettingsScreen(
                 valueLabel = stringResource(R.string.unit_percent, lowThreshold.roundToInt()),
                 contentDescription = stringResource(R.string.cd_low_threshold_slider),
                 onValueChange = { newValue ->
-                    // Snap to the nearest multiple of the step size so the
-                    // persisted value is always a clean number (10, 15, 20 …).
                     val snapped = snapToStep(newValue, THRESHOLD_STEP)
                     lowThreshold = snapped
-                    // Persist immediately so the value survives app kill
                     repository.lowThreshold = snapped.roundToInt()
                     reloadMonitoringSettings()
                 }
             )
-
-            // ── High Battery Threshold slider ──
-            // Same 5% step logic as the low-threshold slider above.
             SettingsSliderItem(
                 title = stringResource(R.string.settings_high_threshold_title),
                 summary = stringResource(R.string.settings_high_threshold_summary, highThreshold.roundToInt()),
@@ -287,14 +184,7 @@ fun SettingsScreen(
             )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-
-            // ═══════════════════════════════════════════════════
-            //  SECTION 2: Alert Timing
-            // ═══════════════════════════════════════════════════
             SectionHeader(text = stringResource(R.string.settings_section_timing))
-
-            // ── Minimum Alert Interval slider ──
-            // Step size = 5 minutes: range is 5..60 = 55 units → (55 / 5) - 1 = 10 stops.
             SettingsSliderItem(
                 title = stringResource(R.string.settings_alert_interval_title),
                 summary = stringResource(
@@ -313,9 +203,6 @@ fun SettingsScreen(
                     reloadMonitoringSettings()
                 }
             )
-
-            // ── Full Charge Reminder Interval slider ──
-            // Step size = 5 minutes: range is 5..120 = 115 units → (115 / 5) - 1 = 22 stops.
             SettingsSliderItem(
                 title = stringResource(R.string.settings_full_charge_interval_title),
                 summary = stringResource(
@@ -334,9 +221,6 @@ fun SettingsScreen(
                     reloadMonitoringSettings()
                 }
             )
-
-            // ── Alert Duration slider ──
-            // Step size = 5 seconds: range is 5..60 = 55 units → (55 / 5) - 1 = 10 stops.
             SettingsSliderItem(
                 title = stringResource(R.string.settings_alert_duration_title),
                 summary = pluralStringResource(
@@ -362,13 +246,7 @@ fun SettingsScreen(
             )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-
-            // ═══════════════════════════════════════════════════
-            //  SECTION 3: Alert Behavior (toggles)
-            // ═══════════════════════════════════════════════════
             SectionHeader(text = stringResource(R.string.settings_section_alerts))
-
-            // ── Sound toggle ──
             SettingsToggleItem(
                 title = stringResource(R.string.settings_sound_title),
                 summary = if (isSoundEnabled) {
@@ -383,44 +261,30 @@ fun SettingsScreen(
                     reloadMonitoringSettings()
                 }
             )
-
-            // ── Alarm Sound Picker ──
-            // Shows the currently selected alarm sound name and opens the
-            // system ringtone picker when tapped. This lets the user choose
-            // from all system alarm, ringtone, and notification sounds.
             SettingsClickableItem(
                 title = alarmSoundPickerTitle,
                 summary = stringResource(R.string.settings_alarm_sound_summary, alarmSoundName),
                 onClick = {
-                    // Build an intent to launch Android's built-in ringtone picker.
-                    // We configure it to show alarm sounds and allow a "Silent" option.
                     val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
-                        // Show alarm sounds (the most appropriate type for a battery alarm app)
                         putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALL)
-                        // Title shown at the top of the picker dialog
                         putExtra(
                             RingtoneManager.EXTRA_RINGTONE_TITLE,
                             alarmSoundPickerTitle
                         )
-                        // Pre-select the currently chosen sound (or null for default)
                         putExtra(
                             RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,
                             alarmSoundUri?.toUri()
                         )
-                        // Show a "Default" option that maps to the system default alarm
                         putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
                         putExtra(
                             RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI,
                             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                         )
-                        // Allow the user to pick "Silent" (no sound)
                         putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
                     }
                     ringtonePickerLauncher.launch(intent)
                 }
             )
-
-            // ── Vibration toggle ──
             SettingsToggleItem(
                 title = stringResource(R.string.settings_vibration_title),
                 summary = if (isVibrationEnabled) {
@@ -437,33 +301,19 @@ fun SettingsScreen(
             )
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-
-            // ═══════════════════════════════════════════════════
-            //  Reset to Defaults Button
-            // ═══════════════════════════════════════════════════
             Spacer(modifier = Modifier.height(8.dp))
-
-            // OutlinedButton gives a less prominent appearance than a filled button,
-            // which is appropriate for a destructive/reset action.
             OutlinedButton(
                 onClick = { showResetDialog = true },
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(text = stringResource(R.string.settings_reset_defaults))
             }
-
-            // Bottom spacer so the last item isn't flush with the edge
             Spacer(modifier = Modifier.height(24.dp))
         }
     }
-
-    // ── Reset Confirmation Dialog ─────────────────────────────
-    // We show a confirmation dialog before resetting to prevent accidental data loss.
-    // AlertDialog is the standard Material 3 dialog composable.
     if (showResetDialog) {
         AlertDialog(
             onDismissRequest = {
-                // User tapped outside the dialog or pressed back — cancel
                 showResetDialog = false
             },
             title = {
@@ -475,12 +325,8 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        // Reset all values in the repository
                         repository.resetToDefaults()
                         reloadMonitoringSettings()
-
-                        // Update local state to reflect the reset values
-                        // This triggers recomposition so sliders/toggles snap to defaults
                         lowThreshold = SettingsRepository.DEFAULT_LOW_THRESHOLD.toFloat()
                         highThreshold = SettingsRepository.DEFAULT_HIGH_THRESHOLD.toFloat()
                         alertIntervalMinutes =
@@ -492,8 +338,6 @@ fun SettingsScreen(
                         isSoundEnabled = SettingsRepository.DEFAULT_SOUND_ENABLED
                         isVibrationEnabled = SettingsRepository.DEFAULT_VIBRATION_ENABLED
                         alarmSoundUri = SettingsRepository.DEFAULT_ALARM_SOUND_URI
-
-                        // Dismiss the dialog
                         showResetDialog = false
                     }
                 ) {
@@ -509,18 +353,6 @@ fun SettingsScreen(
     }
 }
 
-// ═════════════════════════════════════════════════════════════════
-//  Reusable Settings UI Components
-// ═════════════════════════════════════════════════════════════════
-
-/**
- * A section header that visually separates groups of related settings.
- *
- * Uses the primary color and a slightly larger / bolder font to stand out
- * from the individual setting items below it.
- *
- * @param text The section title to display (e.g., "Battery Thresholds").
- */
 @Composable
 private fun SectionHeader(text: String) {
     Text(
@@ -532,29 +364,6 @@ private fun SectionHeader(text: String) {
     )
 }
 
-/**
- * A single settings item with a title, summary, a slider, and a value label.
- *
- * ## Layout
- * ```
- * Title                      [value label]
- * Summary text
- * ───────────── slider ──────────────
- * ```
- *
- * ## Why Separate Composable?
- * We have five slider-based settings. Extracting this into a reusable composable
- * eliminates code duplication and ensures a consistent look across all slider items.
- *
- * @param title              The name of the setting (e.g., "Low Battery Threshold").
- * @param summary            A human-readable description of the current value.
- * @param value              The current slider position.
- * @param valueRange         The min..max range for the slider.
- * @param steps              Number of discrete steps between min and max (inclusive minus 1).
- * @param valueLabel         Formatted string showing the current value (e.g., "20%").
- * @param contentDescription Accessibility description for the slider.
- * @param onValueChange      Callback when the user drags the slider.
- */
 @Composable
 private fun SettingsSliderItem(
     title: String,
@@ -571,18 +380,15 @@ private fun SettingsSliderItem(
             .fillMaxWidth()
             .padding(vertical = 4.dp)
     ) {
-        // Row containing the title on the left and the value label on the right
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Setting title (takes all available space, pushing the label to the end)
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.weight(1f)
             )
-            // Current value shown in a badge-like style
             Text(
                 text = valueLabel,
                 style = MaterialTheme.typography.bodyLarge,
@@ -590,17 +396,11 @@ private fun SettingsSliderItem(
                 fontWeight = FontWeight.Medium
             )
         }
-
-        // Summary text below the title — gives context about what the value means
         Text(
             text = summary,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-
-        // The actual slider control
-        // `steps` controls how many discrete positions exist between min and max.
-        // For example, for a 5–95 range with steps = 89, each step is 1 unit.
         Slider(
             value = value,
             onValueChange = onValueChange,
@@ -613,22 +413,6 @@ private fun SettingsSliderItem(
     }
 }
 
-/**
- * A single settings item with a title and summary that responds to clicks.
- *
- * ## Layout
- * ```
- * Title
- * Summary text
- * ```
- *
- * Used for settings that open a picker or dialog when tapped (e.g., the alarm
- * sound picker). The entire row is clickable, giving a clear touch target.
- *
- * @param title   The name of the setting (e.g., "Alarm Sound").
- * @param summary A description of the current value (e.g., "Current: Alarm Clock").
- * @param onClick Callback when the user taps anywhere on this item.
- */
 @Composable
 private fun SettingsClickableItem(
     title: String,
@@ -653,20 +437,6 @@ private fun SettingsClickableItem(
     }
 }
 
-/**
- * A single settings item with a title, summary, and a toggle switch.
- *
- * ## Layout
- * ```
- * Title                      [Switch]
- * Summary text
- * ```
- *
- * @param title          The name of the setting (e.g., "Alert Sound").
- * @param summary        A description that changes based on the toggle state.
- * @param checked        Whether the switch is currently ON.
- * @param onCheckedChange Callback when the user flips the switch.
- */
 @Composable
 private fun SettingsToggleItem(
     title: String,
@@ -680,7 +450,6 @@ private fun SettingsToggleItem(
             .padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Text column (title + summary) takes all available space
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -692,11 +461,7 @@ private fun SettingsToggleItem(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-
-        // Small gap between text and switch
         Spacer(modifier = Modifier.width(16.dp))
-
-        // Material 3 Switch — visually indicates on/off state
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange
@@ -704,14 +469,6 @@ private fun SettingsToggleItem(
     }
 }
 
-// ═════════════════════════════════════════════════════════════════
-//  Previews
-// ═════════════════════════════════════════════════════════════════
-
-/**
- * Preview of the SettingsScreen for Android Studio's design view.
- * The `onNavigateBack` callback is a no-op in the preview.
- */
 @Preview(showBackground = true)
 @Composable
 private fun SettingsScreenPreview() {
